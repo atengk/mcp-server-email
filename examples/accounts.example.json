@@ -1,6 +1,9 @@
 {
   "personal": {
+    "name": "个人邮箱",
     "email": "personal@example.com",
+    "policyMode": "full",
+    "saveToSent": false,
     "smtp": {
       "host": "smtp.qq.com",
       "port": 465,
@@ -18,7 +21,11 @@
     }
   },
   "work": {
+    "name": "工作邮箱（草稿审批模式）",
     "email": "work@company.com",
+    "policyMode": "draft_only",
+    "allowedRecipientDomains": ["company.com", ".partner.org"],
+    "saveToSent": false,
     "smtp": {
       "host": "smtp.office365.com",
       "port": 587,

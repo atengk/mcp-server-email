@@ -25,7 +25,7 @@ A discrete file or binary asset attached to and transmitted alongside a message.
 _Avoid_: Enclosure, payload, raw file
 
 **MCP Transport**:
-The communication protocol between the MCP client and this server, supporting either local standard input/output (`Stdio`) or network streamable HTTP (`SSE`).
+The communication protocol between the MCP client and this server, supporting local standard input/output (`Stdio`), modern remote `Streamable HTTP`, and legacy `SSE` compatibility mode.
 _Avoid_: Socket channel, pipe mode
 
 **Credential Configuration**:
@@ -41,7 +41,7 @@ A status indicator attached to a message in an IMAP mailbox, denoting read state
 _Avoid_: Tag, label, badge
 
 **Preview Snippet**:
-A short, sanitized plain-text excerpt of a message body (up to 200 characters) returned in search results to minimize LLM token consumption.
+A short, sanitized plain-text excerpt of a message body (up to 150 characters) returned in search results to minimize LLM token consumption.
 _Avoid_: Abstract, blurb, summary text
 
 **On-Demand Attachment Materialization**:
@@ -53,7 +53,7 @@ A logical mailbox role (such as INBOX, Drafts, Trash, Sent, Archive, Junk) that 
 _Avoid_: System directory, default path, hardcoded folder
 
 **Attachment Sandbox**:
-A secured and isolated directory location where downloaded email attachments are materialized, fortified with strict path traversal defenses.
+A secured and isolated directory hierarchy (partitioned by account, mailbox, and message UID with bounded retention) where downloaded email attachments are materialized, fortified with strict filename and path traversal defenses.
 _Avoid_: Dump directory, arbitrary export path
 
 **Email Account Profile**:
@@ -69,7 +69,7 @@ A connected conversational sequence of related messages linked together through 
 _Avoid_: Mail chain, email chat, reply tree
 
 **Attachment Guard**:
-The security policy mechanism that validates and restricts candidate local file paths for outgoing email attachments, strictly preventing arbitrary file exfiltration of sensitive credentials.
+The security policy mechanism that validates real filesystem paths for outgoing local attachments against the Attachment Sandbox and explicitly authorized directories, preventing symlink escape and credential exfiltration.
 _Avoid_: File blocker, path firewall
 
 **Windowed Probe**:
@@ -83,3 +83,23 @@ _Avoid_: Message ID (which denotes the RFC 822 Message-ID header), Sequence numb
 **Message Sequence Number**:
 The transient, 1-based sequential slot position (1 through N) of a message within an open mailbox session, subject to immediate renumbering whenever earlier messages are deleted or moved. Sequence numbers must never be exposed as public identifiers or substituted for UIDs.
 _Avoid_: Persistent message index, stable row ID
+
+**Execution Policy**:
+The operational safety posture (`full`, `read_only`, or `draft_only`) governing which outbound delivery or mailbox mutation actions are permitted globally or per Email Account Profile.
+_Avoid_: Permission mode, feature flag, role
+
+**Recipient Guard**:
+The outbound delivery policy enforcing allowed recipient domains and maximum recipient counts per message to prevent prompt-injected data exfiltration or mass-mailing abuse.
+_Avoid_: Address filter, email whitelist
+
+**Reply Draft**:
+An unsent Draft pre-populated with `In-Reply-To` and `References` headers from an existing message so human review can occur without breaking the Message Thread.
+_Avoid_: Pending reply, queued response
+
+**Message Forwarding**:
+The workflow of relaying an existing message's quoted content and selected original attachments to new recipients directly from the mail store without touching local host files.
+_Avoid_: Mail relay, resend, bounce
+
+**Thread Reconstruction**:
+The cross-mailbox assembly of related messages into a chronological Message Thread using RFC threading headers, falling back to normalized subjects when headers are absent.
+_Avoid_: Conversation query, subject grouping

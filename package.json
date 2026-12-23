@@ -1,6 +1,6 @@
 {
   "name": "@atengk/mcp-server-email",
-  "version": "1.0.3",
+  "version": "2.0.0",
   "description": "生产级 Email Model Context Protocol (MCP) 服务端，支持 SMTP 邮件外发、IMAP 邮箱检索与附件处理，提供 Stdio 与 SSE 双模传输",
   "type": "module",
   "publishConfig": {
@@ -48,12 +48,12 @@
     "node": ">=20.0.0"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "1.6.1",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "dotenv": "^16.4.7",
     "imapflow": "^1.0.171",
     "mailparser": "^3.7.2",
     "nodemailer": "^6.10.0",
-    "zod": "^3.24.2"
+    "zod": "^3.25.0"
   },
   "devDependencies": {
     "@types/mailparser": "^3.4.5",

@@ -1,16 +1,24 @@
 /**
- * 多账户连接池与动态路由调度管理器
+ * 多账户连接池、策略调度与动态路由管理器
  *
  * @author Ateng
  * @since 2026-10-08
  */
-import { config } from "../config/index.js";
+import { config, type AppConfig } from "../config/index.js";
 import type {
   AccountProfile,
+  ActionCategory,
   ConnectionVerifyReport,
+  ExecutionPolicyMode,
   SanitizedAccountProfile,
 } from "../types/index.js";
+import type { OutboundPathGuardOptions } from "./attachment-sandbox.js";
 import { ImapService } from "./imap.service.js";
+import { formatSafeError } from "./logger.js";
+import {
+  assertActionAllowed,
+  isToolVisibleForAccounts,
+} from "./policy-guard.js";
 import { SmtpService } from "./smtp.service.js";
 
 /**
@@ -19,6 +27,7 @@ import { SmtpService } from "./smtp.service.js";
 export class AccountManager {
   private readonly accounts = new Map<string, AccountProfile>();
   private readonly defaultAccountId: string;
+  private readonly appConfig: AppConfig;
   private readonly smtpPool = new Map<string, SmtpService>();
   private readonly imapPool = new Map<string, ImapService>();
 
@@ -27,15 +36,97 @@ export class AccountManager {
    *
    * @param accountList 预加载的账户画像列表，缺省为 config.accounts
    * @param defaultId 默认账户标识，缺省为 config.defaultAccountId
+   * @param appConfig 全局应用配置，缺省为 config
    */
   constructor(
     accountList: AccountProfile[] = config.accounts,
-    defaultId: string = config.defaultAccountId
+    defaultId: string = config.defaultAccountId,
+    appConfig: AppConfig = config
   ) {
     accountList.forEach((acc) => {
       this.accounts.set(acc.id, acc);
     });
     this.defaultAccountId = defaultId;
+    this.appConfig = appConfig;
+  }
+
+  /**
+   * 获取全部已加载的账户列表副本
+   */
+  getAllAccounts(): AccountProfile[] {
+    return Array.from(this.accounts.values());
+  }
+
+  /**
+   * 获取指定账户生效的执行策略（账户覆写优先，缺省继承全局 MCP_POLICY_MODE）
+   */
+  getEffectivePolicy(accountId?: string): ExecutionPolicyMode {
+    const targetId = accountId || this.defaultAccountId;
+    const account = this.accounts.get(targetId);
+    return account?.policyMode || this.appConfig.MCP_POLICY_MODE;
+  }
+
+  /**
+   * 获取指定账户生效的收件人域名白名单
+   */
+  getEffectiveAllowedRecipientDomains(account?: AccountProfile): string[] {
+    if (account?.allowedRecipientDomains && account.allowedRecipientDomains.length > 0) {
+      return account.allowedRecipientDomains;
+    }
+    return this.appConfig.MCP_ALLOWED_RECIPIENT_DOMAINS;
+  }
+
+  /**
+   * 获取当前服务的外发附件看门狗与总大小上限选项（供外发与 Sent 归档一致复用）
+   */
+  getOutboundGuardOptions(): OutboundPathGuardOptions & {
+    maxOutboundAttachmentsBytes: number;
+  } {
+    return {
+      allowedDirs: this.appConfig.MCP_ALLOWED_ATTACHMENT_DIRS,
+      blockedFiles: this.appConfig.accountsFilePath
+        ? [this.appConfig.accountsFilePath]
+        : undefined,
+      maxOutboundAttachmentsBytes: Math.floor(
+        this.appConfig.MCP_MAX_OUTBOUND_ATTACHMENTS_MB * 1024 * 1024
+      ),
+    };
+  }
+
+  /**
+   * 获取指定账户是否开启发信自动归档至 Sent
+   */
+  getEffectiveSaveToSent(accountId?: string): boolean {
+    const targetId = accountId || this.defaultAccountId;
+    const account = this.accounts.get(targetId);
+    if (account?.saveToSent !== undefined) {
+      return account.saveToSent;
+    }
+    return this.appConfig.MCP_SAVE_TO_SENT;
+  }
+
+  /**
+   * 判断指定工具分类是否应在 MCP tools/list 中展示
+   */
+  isToolVisible(category: ActionCategory): boolean {
+    return isToolVisibleForAccounts(
+      category,
+      this.getAllAccounts(),
+      this.appConfig.MCP_POLICY_MODE
+    );
+  }
+
+  /**
+   * 执行层二次硬拦截：校验目标账户策略是否允许当前动作
+   */
+  assertActionAllowed(
+    category: ActionCategory,
+    actionName: string,
+    accountId?: string
+  ): void {
+    const targetId = accountId || this.defaultAccountId;
+    const policy = this.getEffectivePolicy(accountId);
+    assertActionAllowed(policy, category, actionName, targetId);
   }
 
   /**
@@ -50,6 +141,7 @@ export class AccountManager {
       const canSend = Boolean(acc.smtp);
       const canReceive = Boolean(acc.imap);
       const mode = canSend && canReceive ? "full" : canSend ? "send_only" : "receive_only";
+      const allowedDomains = this.getEffectiveAllowedRecipientDomains(acc);
 
       result.push({
         id,
@@ -57,6 +149,9 @@ export class AccountManager {
         email: acc.email || acc.smtp?.user || acc.imap?.user,
         isDefault: id === this.defaultAccountId,
         mode,
+        policyMode: acc.policyMode || this.appConfig.MCP_POLICY_MODE,
+        allowedRecipientDomains: allowedDomains.length > 0 ? allowedDomains : undefined,
+        saveToSent: acc.saveToSent ?? this.appConfig.MCP_SAVE_TO_SENT,
         capabilities: {
           canSend,
           canReceive,
@@ -125,7 +220,26 @@ export class AccountManager {
 
     let service = this.smtpPool.get(account.id);
     if (!service) {
-      service = new SmtpService(account.smtp);
+      service = new SmtpService(account.smtp, {
+        accountId: account.id,
+        allowedRecipientDomains: this.getEffectiveAllowedRecipientDomains(account),
+        maxRecipients: this.appConfig.MCP_MAX_RECIPIENTS,
+        maxOutboundAttachmentsBytes: Math.floor(
+          this.appConfig.MCP_MAX_OUTBOUND_ATTACHMENTS_MB * 1024 * 1024
+        ),
+        allowInsecureTls:
+          account.smtp.allowInsecureTls ??
+          account.allowInsecureTls ??
+          this.appConfig.MCP_ALLOW_INSECURE_TLS,
+        connectTimeoutMs: this.appConfig.MCP_IMAP_CONNECT_TIMEOUT_MS,
+        socketTimeoutMs: this.appConfig.MCP_IMAP_SOCKET_TIMEOUT_MS,
+        outboundGuard: {
+          allowedDirs: this.appConfig.MCP_ALLOWED_ATTACHMENT_DIRS,
+          blockedFiles: this.appConfig.accountsFilePath
+            ? [this.appConfig.accountsFilePath]
+            : undefined,
+        },
+      });
       this.smtpPool.set(account.id, service);
     }
 
@@ -148,11 +262,62 @@ export class AccountManager {
 
     let service = this.imapPool.get(account.id);
     if (!service) {
-      service = new ImapService(account.imap);
+      service = new ImapService(account.imap, {
+        accountId: account.id,
+        connectTimeoutMs: this.appConfig.MCP_IMAP_CONNECT_TIMEOUT_MS,
+        socketTimeoutMs: this.appConfig.MCP_IMAP_SOCKET_TIMEOUT_MS,
+        idleTtlMs: this.appConfig.MCP_IMAP_IDLE_TTL_MS,
+        listCacheTtlMs: this.appConfig.MCP_IMAP_LIST_CACHE_TTL_MS,
+        allowInsecureTls:
+          account.imap.allowInsecureTls ??
+          account.allowInsecureTls ??
+          this.appConfig.MCP_ALLOW_INSECURE_TLS,
+        maxAttachmentBytes: Math.floor(
+          this.appConfig.MCP_MAX_ATTACHMENT_MB * 1024 * 1024
+        ),
+        attachmentTtlHours: this.appConfig.MCP_ATTACHMENT_TTL_HOURS,
+        outboundGuard: {
+          allowedDirs: this.appConfig.MCP_ALLOWED_ATTACHMENT_DIRS,
+          blockedFiles: this.appConfig.accountsFilePath
+            ? [this.appConfig.accountsFilePath]
+            : undefined,
+          maxOutboundAttachmentsBytes: Math.floor(
+            this.appConfig.MCP_MAX_OUTBOUND_ATTACHMENTS_MB * 1024 * 1024
+          ),
+        },
+      });
       this.imapPool.set(account.id, service);
     }
 
     return service;
+  }
+
+  /**
+   * 尝试获取指定账户的 IMAP 服务，纯发信账户返回 undefined 而不抛错
+   */
+  getOptionalImapService(accountId?: string): ImapService | undefined {
+    const account = this.getAccount(accountId);
+    if (!account.imap) {
+      return undefined;
+    }
+    return this.getImapService(account.id);
+  }
+
+  /**
+   * 优雅释放全部账户的 SMTP 与 IMAP 复用连接（用于进程停机）
+   */
+  async closeAll(): Promise<void> {
+    for (const smtp of this.smtpPool.values()) {
+      smtp.close();
+    }
+    this.smtpPool.clear();
+
+    const closePromises: Promise<void>[] = [];
+    for (const imap of this.imapPool.values()) {
+      closePromises.push(imap.close().catch(() => {}));
+    }
+    await Promise.all(closePromises);
+    this.imapPool.clear();
   }
 
   /**
@@ -178,7 +343,7 @@ export class AccountManager {
         await smtpClient.verifyConnection();
         smtpResult.success = true;
       } catch (err: unknown) {
-        smtpResult.error = err instanceof Error ? err.message : String(err);
+        smtpResult.error = formatSafeError(err);
       }
     }
 
@@ -196,7 +361,7 @@ export class AccountManager {
         await imapClient.verifyConnection();
         imapResult.success = true;
       } catch (err: unknown) {
-        imapResult.error = err instanceof Error ? err.message : String(err);
+        imapResult.error = formatSafeError(err);
       }
     }
 

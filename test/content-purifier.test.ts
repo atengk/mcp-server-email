@@ -69,4 +69,25 @@ describe("Content Purifier & 30KB Truncation", () => {
     expect(content).toBe(normalText);
     expect(content).not.toContain("截断保护");
   });
+
+  it("应正确剔除 HTML 注释、转换表格与数字实体，且 UTF-8 截断处绝不产生乱码替代符", () => {
+    const htmlWithTable = `
+      <!-- secret html comment -->
+      <table>
+        <tr><th>项目</th><th>状态</th></tr>
+        <tr><td>安全加固&#x2705;</td><td>完成&#33;</td></tr>
+      </table>
+    `;
+    const { content } = purifyEmailBody(undefined, htmlWithTable);
+    expect(content).not.toContain("secret html comment");
+    expect(content).toContain("| 项目 | 状态 |");
+    expect(content).toContain("| 安全加固✅ | 完成! |");
+
+    // 在恰好截断 3 字节中文字符中间的位置验证不会产生 \uFFFD
+    const chineseLong = "中".repeat(12000); // 36000 bytes > 30720
+    const cut = purifyEmailBody(chineseLong, undefined, 10); // 10 bytes = 3.33 个中文字符 -> 应安全保留 3 个字 (9 bytes)
+    expect(cut.truncated).toBe(true);
+    expect(cut.content).not.toContain("\uFFFD");
+    expect(cut.content.startsWith("中中中\n\n[提示:")).toBe(true);
+  });
 });

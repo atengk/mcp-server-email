@@ -6,6 +6,32 @@
  */
 
 /**
+ * 服务端与账户级执行策略模式 (Execution Policy)
+ */
+export type ExecutionPolicyMode = "full" | "read_only" | "draft_only";
+
+/**
+ * 工具动作安全分类
+ */
+export type ActionCategory = "read" | "download" | "mutate" | "draft" | "send";
+
+/**
+ * 邮件外发附件描述
+ */
+export interface OutboundAttachment {
+  /** 附件文件名 */
+  filename: string;
+  /** 本地文件绝对路径或相对路径（受 Attachment Guard 约束） */
+  path?: string;
+  /** 直接内容字符串或二进制 Buffer（内存转发或内联内容） */
+  content?: string | Buffer;
+  /** 内容编码（如 base64、utf-8） */
+  encoding?: string;
+  /** 内容类型 (MIME Type) */
+  contentType?: string;
+}
+
+/**
  * 邮件发送入参选项
  */
 export interface SendEmailOptions {
@@ -22,32 +48,23 @@ export interface SendEmailOptions {
   /** 密送地址列表 */
   bcc?: string | string[];
   /** 附件清单 */
-  attachments?: Array<{
-    /** 附件文件名 */
-    filename: string;
-    /** 本地文件绝对路径，或 Base64 编码字符串 */
-    path?: string;
-    /** 直接内容字符串或 Buffer */
-    content?: string;
-    /** 内容类型 (MIME Type) */
-    contentType?: string;
-  }>;
+  attachments?: OutboundAttachment[];
   /** 原发件人地址覆盖（可选） */
   from?: string;
   /** 关联回复邮件的 Message-ID (RFC 822) */
   inReplyTo?: string;
   /** 关联会话引用链 Message-ID 集合 */
   references?: string | string[];
+  /** 指定 RFC 5322 Message-ID（可选，便于草稿反查与归档关联） */
+  messageId?: string;
 }
 
 /**
- * 邮件摘要信息（用于列表检索展示）
+ * 邮件摘要信息（用于列表检索展示，严格贯彻 UID-First，不暴露瞬态 seq）
  */
 export interface EmailSummary {
   /** 邮件全局唯一 UID */
   uid: number;
-  /** 邮件序号 Seq */
-  seq: number;
   /** 发件人地址 */
   from: string;
   /** 邮件主题 */
@@ -58,7 +75,7 @@ export interface EmailSummary {
   unseen: boolean;
   /** 是否包含附件 */
   hasAttachments: boolean;
-  /** 简要文本预览 */
+  /** 简要文本预览（最多 150 字符） */
   preview?: string;
 }
 
@@ -86,6 +103,10 @@ export interface EmailDetail {
   from: string;
   /** 发件人纯邮箱地址 */
   fromAddress?: string;
+  /** RFC 5322 Reply-To 地址全文本列表 */
+  replyTo?: string[];
+  /** 首选 Reply-To 纯邮箱地址 */
+  replyToAddress?: string;
   /** 收件人列表 */
   to: string[];
   /** 抄送列表 */
@@ -94,13 +115,15 @@ export interface EmailDetail {
   subject: string;
   /** 日期 */
   date: string;
-  /** 纯文本正文 */
+  /** 原始纯文本正文（仅在显式开启 includeRaw 时按需返回，且受 100KB 上限保护） */
   text?: string;
-  /** HTML 格式正文 */
+  /** 原始 HTML 正文（仅在显式开启 includeRaw 时按需返回，且受 100KB 上限保护） */
   html?: string;
-  /** 清洗提纯后的 Markdown 正文 */
+  /** 原始正文是否因超过 100KB 上限被截断 */
+  rawTruncated?: boolean;
+  /** 清洗提纯后的 Markdown 正文（默认必返，受 30KB 截断保护） */
   bodyMarkdown?: string;
-  /** 邮件正文是否因超过 30KB 阈值触发截断 */
+  /** 邮件提纯正文是否因超过 30KB 阈值触发截断 */
   truncated?: boolean;
   /** 全局唯一 Message-ID (RFC 822) */
   messageId?: string;
@@ -134,9 +157,9 @@ export interface DownloadAttachmentResult {
  * 邮件检索过滤条件
  */
 export interface SearchEmailFilter {
-  /** 邮箱文件夹（支持别名如 inbox, drafts, trash 或物理路径，默认 INBOX） */
+  /** 邮箱文件夹（支持别名如 inbox, drafts, trash, sent, archive, junk 或物理路径，默认 INBOX） */
   mailbox?: string;
-  /** 全文检索关键字（匹配发件人、主题或正文） */
+  /** 全文检索关键字（匹配发件人、主题或正文，底层使用高兼容 RFC 3501 OR 组合检索） */
   query?: string;
   /** 发件人包含关键字或地址 */
   from?: string;
@@ -150,6 +173,8 @@ export interface SearchEmailFilter {
   flaggedOnly?: boolean;
   /** 是否必须包含附件 */
   hasAttachment?: boolean;
+  /** 附件探测最大窗口深度（默认 100，最大 500） */
+  probeLimit?: number;
   /** 起始日期 (YYYY-MM-DD) */
   since?: string;
   /** 截止日期 (YYYY-MM-DD) */
@@ -166,7 +191,7 @@ export interface SearchEmailFilter {
 export interface SearchEmailsResult {
   /** 当前页邮件摘要列表 */
   items: EmailSummary[];
-  /** 匹配的总记录数 */
+  /** 匹配的总记录数（当 probeTruncated 为 true 时表示窗口内命中总数） */
   total: number;
   /** 当前页码 */
   page: number;
@@ -174,6 +199,10 @@ export interface SearchEmailsResult {
   limit: number;
   /** 是否存在更多后续分页数据 */
   hasMore: boolean;
+  /** 当启用 hasAttachment 窗口探测时，是否因超出探测窗口上限而仅扫描了最近部分邮件 */
+  probeTruncated?: boolean;
+  /** 窗口探测实际扫描的候选邮件数量 */
+  scannedCount?: number;
 }
 
 /**
@@ -202,7 +231,6 @@ export interface MailboxStatusReport {
   totalMessages: number;
 }
 
-
 /**
  * SMTP 账户配置
  */
@@ -219,6 +247,8 @@ export interface SmtpConfig {
   pass: string;
   /** 默认发件人 (如 Name <user@example.com>) */
   from?: string;
+  /** 是否允许自签名或不受信任 TLS 证书（默认 false） */
+  allowInsecureTls?: boolean;
 }
 
 /**
@@ -235,6 +265,8 @@ export interface ImapConfig {
   user: string;
   /** 授权码或密码 */
   pass: string;
+  /** 是否允许自签名或不受信任 TLS 证书（默认 false） */
+  allowInsecureTls?: boolean;
 }
 
 /**
@@ -247,12 +279,19 @@ export interface AccountProfile {
   name?: string;
   /** 关联邮箱地址 */
   email?: string;
+  /** 账户级执行策略覆写（缺省继承全局 MCP_POLICY_MODE） */
+  policyMode?: ExecutionPolicyMode;
+  /** 账户级允许的外发收件人域名白名单（缺省继承全局 MCP_ALLOWED_RECIPIENT_DOMAINS） */
+  allowedRecipientDomains?: string[];
+  /** 账户级发信后是否自动归档至 Sent（缺省继承全局 MCP_SAVE_TO_SENT） */
+  saveToSent?: boolean;
+  /** 账户级是否允许自签名 TLS 证书（缺省继承全局 MCP_ALLOW_INSECURE_TLS） */
+  allowInsecureTls?: boolean;
   /** SMTP 外发服务配置 */
   smtp?: SmtpConfig;
   /** IMAP 查收服务配置 */
   imap?: ImapConfig;
 }
-
 
 /**
  * 对外脱敏公开的账户画像（隐藏密码凭据）
@@ -268,6 +307,12 @@ export interface SanitizedAccountProfile {
   isDefault: boolean;
   /** 账户运行模式：full（收发一体）| send_only（纯发信模式）| receive_only（纯收信模式） */
   mode: "full" | "send_only" | "receive_only";
+  /** 当前生效的执行策略 */
+  policyMode: ExecutionPolicyMode;
+  /** 当前生效的收件人域名白名单（空数组表示未限制） */
+  allowedRecipientDomains?: string[];
+  /** 发信后是否自动归档至 Sent */
+  saveToSent?: boolean;
   /** 账户功能支持能力特性 */
   capabilities: {
     /** 是否支持通过 SMTP 外发邮件 */
@@ -362,4 +407,213 @@ export interface MoveEmailResult {
   targetMailbox: string;
 }
 
+/**
+ * 创建草稿结果
+ */
+export interface CreateDraftResult {
+  /** 是否创建成功 */
+  success: boolean;
+  /** 物理草稿箱路径 */
+  mailbox: string;
+  /** 新草稿的唯一 UID（优先来自 UIDPLUS，不支持时经 Message-ID 反查回填） */
+  uid?: number;
+  /** 新草稿的 RFC Message-ID */
+  messageId?: string;
+  /** 若为回复草稿，记录所关联的原邮件 Message-ID */
+  inReplyTo?: string;
+}
 
+/**
+ * 更新草稿结果（新写草稿 + 旧草稿软删入 Trash）
+ */
+export interface UpdateDraftResult {
+  /** 是否更新成功 */
+  success: boolean;
+  /** 物理草稿箱路径 */
+  mailbox: string;
+  /** 新版草稿 UID */
+  uid?: number;
+  /** 被替换的旧草稿 UID */
+  replacedUid: number;
+  /** 旧草稿是否已成功软移至 Trash */
+  archivedToTrash: boolean;
+  /** 新草稿 RFC Message-ID */
+  messageId?: string;
+  /** 非致命告警信息（如旧草稿移入回收站失败） */
+  warning?: string;
+}
+
+/**
+ * 发送草稿结果
+ */
+export interface SendDraftResult {
+  /** 是否发送成功 */
+  success: boolean;
+  /** 外发邮件 Message-ID */
+  messageId: string;
+  /** SMTP 接收投递的地址列表 */
+  accepted: string[];
+  /** 主收件人列表 */
+  to: string[];
+  /** 抄送列表 */
+  cc?: string[];
+  /** 邮件主题 */
+  subject: string;
+  /** 原草稿是否已软移至 Trash */
+  archivedToTrash: boolean;
+  /** 是否已同步归档至 Sent */
+  savedToSent?: boolean;
+  /** 非致命告警信息 */
+  warning?: string;
+}
+
+/**
+ * 转发邮件入参选项
+ */
+export interface ForwardEmailOptions {
+  /** 被转发原邮件 UID */
+  originalUid: number;
+  /** 原邮件所在邮箱文件夹，默认 INBOX */
+  mailbox?: string;
+  /** 转发目标收件人 */
+  to: string | string[];
+  /** 抄送地址 */
+  cc?: string | string[];
+  /** 密送地址 */
+  bcc?: string | string[];
+  /** 附加在转发内容顶部的纯文本说明 */
+  text?: string;
+  /** 附加在转发内容顶部的 HTML 说明 */
+  html?: string;
+  /** 是否自动携带原邮件附件（默认 true） */
+  includeAttachments?: boolean;
+  /** 指定转发的原附件 ID 序号或文件名子集（传入时仅转发匹配项） */
+  attachmentIds?: string[];
+  /** 额外追加的本地或内联附件 */
+  attachments?: OutboundAttachment[];
+}
+
+/**
+ * 转发邮件结果
+ */
+export interface ForwardEmailResult {
+  /** 新发出邮件的 Message-ID */
+  messageId: string;
+  /** SMTP 接收投递的地址列表 */
+  accepted: string[];
+  /** 收件人列表 */
+  to: string[];
+  /** 抄送列表 */
+  cc?: string[];
+  /** 转发邮件主题 */
+  subject: string;
+  /** 随邮件一并转发的原附件文件名清单 */
+  forwardedAttachments: string[];
+  /** 是否已同步归档至 Sent */
+  savedToSent?: boolean;
+  /** 非致命告警信息 */
+  warning?: string;
+}
+
+/**
+ * 会话线程中的单封邮件条目
+ */
+export interface ThreadMessageItem {
+  /** 邮件 UID */
+  uid: number;
+  /** 邮件所在物理邮箱路径 */
+  mailbox: string;
+  /** 发件人 */
+  from: string;
+  /** 收件人列表 */
+  to: string[];
+  /** 抄送列表 */
+  cc?: string[];
+  /** 主题 */
+  subject: string;
+  /** 时间 (ISO 格式) */
+  date: string;
+  /** RFC Message-ID */
+  messageId?: string;
+  /** 关联上级 Message-ID */
+  inReplyTo?: string;
+  /** 引用链 */
+  references?: string[];
+  /** 提纯后的 Markdown 正文 */
+  bodyMarkdown: string;
+  /** 单封正文是否被截断 */
+  truncated: boolean;
+  /** 附件元数据清单 */
+  attachments: EmailAttachmentMetadata[];
+}
+
+/**
+ * 因线程预算截断而被省略的历史邮件索引项
+ */
+export interface ThreadOmittedItem {
+  /** 邮件 UID */
+  uid: number;
+  /** 所在邮箱物理路径 */
+  mailbox: string;
+  /** 发件人 */
+  from: string;
+  /** 主题 */
+  subject: string;
+  /** 日期 */
+  date: string;
+}
+
+/**
+ * 跨目录会话线程聚合结果
+ */
+export interface EmailThreadResult {
+  /** 查询锚点邮件 UID */
+  anchorUid: number;
+  /** 锚点邮件所在物理邮箱 */
+  mailbox: string;
+  /** 归一化后的会话主题 */
+  subject: string;
+  /** 线程重构策略：headers（RFC 线程头关联）| subject_fallback（缺头时归一化主题降级） */
+  strategy: "headers" | "subject_fallback";
+  /** 匹配的线程邮件总数 */
+  totalMessages: number;
+  /** 实际返回的邮件数 */
+  returnedCount: number;
+  /** 因数量或 Token 预算省略的较早邮件数 */
+  omittedCount: number;
+  /** 是否触发了数量或 60KB 总预算截断 */
+  truncatedByBudget: boolean;
+  /** 被省略的较早邮件轻量索引（便于按需再调 get_email_detail） */
+  omittedMessages?: ThreadOmittedItem[];
+  /** 按时间正序排列的会话邮件列表 */
+  messages: ThreadMessageItem[];
+}
+
+/**
+ * 内存提取的完整邮件及其附件二进制载荷（用于转发与草稿发送，避免落盘）
+ */
+export interface RawParsedEmail {
+  uid: number;
+  mailbox: string;
+  from: string;
+  fromAddress?: string;
+  replyTo?: string[];
+  replyToAddress?: string;
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  date: string;
+  text?: string;
+  html?: string;
+  messageId?: string;
+  inReplyTo?: string;
+  references?: string[];
+  attachments: Array<{
+    id: string;
+    filename: string;
+    contentType: string;
+    size: number;
+    content: Buffer;
+  }>;
+}

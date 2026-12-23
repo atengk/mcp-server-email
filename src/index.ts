@@ -1,111 +1,139 @@
 /**
- * MCP Server Email 服务主入口
+ * MCP Server Email 服务主入口（支持 Stdio、Streamable HTTP 与兼容 SSE 多传输模式及优雅停机）
  *
  * @author Ateng
  * @since 2026-10-08
  */
-import http from "node:http";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { config } from "./config/index.js";
+import { startMcpHttpServer, type McpHttpServerHandle } from "./server/http-server.js";
+import { accountManager, type AccountManager } from "./services/account-manager.js";
+import { formatSafeError, logger } from "./services/logger.js";
 import { registerEmailTools } from "./tools/index.js";
 
 /**
- * 启动 MCP 邮件服务端
+ * 创建并初始化一个独立的 MCP 邮件服务端实例（用于 Stdio 单实例或远程多会话隔离）
+ *
+ * @param manager 可选账户与策略管理器，缺省使用全局 accountManager
+ * @returns 已注册邮件工具的 McpServer 实例
  */
-async function main(): Promise<void> {
-  // 1. 初始化 MCP 服务端实例
+export function createEmailMcpServer(manager: AccountManager = accountManager): McpServer {
   const server = new McpServer({
     name: "mcp-server-email",
-    version: "1.0.1",
+    version: config.appVersion,
   });
+  registerEmailTools(server, manager);
+  return server;
+}
 
-  // 2. 注册邮件交互工具
-  registerEmailTools(server);
-
-  // 3. 命令行参数解析优先级高于环境变量
-  const args = process.argv.slice(2);
-  let transportMode = config.MCP_TRANSPORT;
+/**
+ * 解析命令行参数（优先级高于环境变量）
+ */
+function parseCliArgs(argv: string[]): {
+  transportMode: "stdio" | "http" | "sse";
+  host: string;
+  port: number;
+} {
+  let transportMode: "stdio" | "http" | "sse" = config.MCP_TRANSPORT;
+  let host = config.MCP_HOST;
   let port = config.MCP_PORT;
 
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] === "--transport" && args[i + 1]) {
-      transportMode = args[i + 1] === "sse" ? "sse" : "stdio";
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--transport" && argv[i + 1]) {
+      const raw = argv[i + 1].trim().toLowerCase();
+      if (raw === "http" || raw === "streamable-http") {
+        transportMode = "http";
+      } else if (raw === "sse") {
+        transportMode = "sse";
+      } else {
+        transportMode = "stdio";
+      }
       i++;
-    } else if (args[i] === "--port" && args[i + 1]) {
-      port = parseInt(args[i + 1], 10) || 3000;
+    } else if (argv[i] === "--host" && argv[i + 1]) {
+      host = argv[i + 1].trim();
+      i++;
+    } else if (argv[i] === "--port" && argv[i + 1]) {
+      const parsedPort = parseInt(argv[i + 1], 10);
+      if (Number.isFinite(parsedPort) && parsedPort >= 0) {
+        port = parsedPort;
+      }
       i++;
     }
   }
 
-  // 4. 根据模式启动通信监听
-  if (transportMode === "sse") {
-    const sessions = new Map<string, SSEServerTransport>();
+  return { transportMode, host, port };
+}
 
-    const httpServer = http.createServer(async (req, res) => {
-      const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+/**
+ * 启动 MCP 邮件服务端并注册优雅停机钩子
+ */
+async function main(): Promise<void> {
+  const { transportMode, host, port } = parseCliArgs(process.argv.slice(2));
 
-      // 允许跨域调用 (CORS)
-      res.setHeader("Access-Control-Allow-Origin", "*");
-      res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-      res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  let httpHandle: McpHttpServerHandle | null = null;
+  let stdioServer: McpServer | null = null;
+  let shuttingDown = false;
 
-      if (req.method === "OPTIONS") {
-        res.writeHead(204).end();
-        return;
+  const gracefulShutdown = async (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    logger.info("收到停机信号，正在优雅释放连接与会话资源", { signal });
+
+    try {
+      if (httpHandle) {
+        await httpHandle.close();
       }
-
-      if (url.pathname === "/sse") {
-        const transport = new SSEServerTransport("/messages", res);
-        sessions.set(transport.sessionId, transport);
-
-        res.on("close", () => {
-          sessions.delete(transport.sessionId);
-          console.error(`[MCP Email Server] SSE 会话已断开: ${transport.sessionId}`);
-        });
-
-        await server.connect(transport);
-        console.error(`[MCP Email Server] SSE 传输连接已建立: ${transport.sessionId}`);
-      } else if (url.pathname === "/messages" && req.method === "POST") {
-        const sessionId = url.searchParams.get("sessionId");
-        const transport = sessionId
-          ? sessions.get(sessionId)
-          : sessions.values().next().value || null;
-
-        if (transport) {
-          await transport.handlePostMessage(req, res);
-        } else {
-          res
-            .writeHead(400, { "Content-Type": "text/plain; charset=utf-8" })
-            .end("无效或未找到对应的 SSE 传输会话");
-        }
-      } else if (url.pathname === "/health") {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(
-          JSON.stringify({
-            status: "ok",
-            activeSessions: sessions.size,
-            timestamp: new Date().toISOString(),
-          })
-        );
-      } else {
-        res.writeHead(404).end("Not Found");
+      if (stdioServer) {
+        await stdioServer.close().catch(() => {});
       }
-    });
+      await accountManager.closeAll();
+    } catch (err: unknown) {
+      logger.error("优雅停机过程中发生异常", { error: formatSafeError(err) });
+    } finally {
+      process.exit(0);
+    }
+  };
 
-    httpServer.listen(port, () => {
-      console.error(`[MCP Email Server] SSE 模式正在监听端口: ${port}`);
+  process.once("SIGINT", () => {
+    void gracefulShutdown("SIGINT");
+  });
+  process.once("SIGTERM", () => {
+    void gracefulShutdown("SIGTERM");
+  });
+
+  if (transportMode === "http" || transportMode === "sse") {
+    httpHandle = await startMcpHttpServer({
+      host,
+      port,
+      authToken: config.MCP_AUTH_TOKEN,
+      allowInsecureNoAuth: config.MCP_ALLOW_INSECURE_NO_AUTH,
+      corsOrigins: config.MCP_CORS_ORIGINS,
+      sessionTtlMs: config.MCP_HTTP_SESSION_TTL_MS,
+      maxSessions: config.MCP_HTTP_MAX_SESSIONS,
+      createServer: () => createEmailMcpServer(accountManager),
     });
   } else {
-    // 默认 Stdio 模式 (标准输入输出，供本地 Claude Desktop / Cursor 进程拉起)
+    stdioServer = createEmailMcpServer(accountManager);
     const transport = new StdioServerTransport();
-    await server.connect(transport);
-    console.error("[MCP Email Server] Stdio 传输已就绪，正在监听标准输入输出");
+    await stdioServer.connect(transport);
+    logger.info("Stdio 传输已就绪，正在监听标准输入输出", {
+      version: config.appVersion,
+      policyMode: config.MCP_POLICY_MODE,
+    });
   }
 }
 
-main().catch((err: unknown) => {
-  console.error("[MCP Email Server 崩溃]", err);
-  process.exit(1);
-});
+// 仅作为主进程入口直接运行时启动服务（允许测试安全导入 createEmailMcpServer）
+const isDirectExecution =
+  process.argv[1] &&
+  (process.argv[1].endsWith("index.js") ||
+    process.argv[1].endsWith("index.ts") ||
+    process.argv[1].includes("mcp-server-email"));
+
+if (isDirectExecution && !process.env.VITEST) {
+  main().catch((err: unknown) => {
+    logger.error("MCP Email Server 启动崩溃", { error: formatSafeError(err) });
+    process.exit(1);
+  });
+}

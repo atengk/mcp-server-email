@@ -136,4 +136,54 @@ describe("Email Reply Workflow", () => {
 
     expect(result.subject).toBe("Re: Q4 财报预算审核计划");
   });
+
+  it("应优先回复 Reply-To 地址、避免重复叠加中文 回复： 前缀并支持可选原文引用", async () => {
+    let sentOptions: any = null;
+    const originalWithReplyTo: EmailDetail = {
+      ...sampleOriginalEmail,
+      from: "No-Reply <noreply@external.com>",
+      fromAddress: "noreply@external.com",
+      replyTo: ["Support Team <support@external.com>"],
+      replyToAddress: "support@external.com",
+      subject: "回复：Q4 财报预算审核计划",
+      text: undefined,
+      html: "<h3>预算审核</h3><p>原邮件核心要求：<strong>请在周五前签字。</strong></p>",
+      bodyMarkdown: "### 预算审核\n\n原邮件核心要求：**请在周五前签字。**",
+    };
+
+    const mockSmtpService = {
+      sendEmail: vi.fn().mockImplementation(async (options) => {
+        sentOptions = options;
+        return { messageId: "<reply-msg-204@company.com>", accepted: [options.to] };
+      }),
+    };
+
+    const mockImapService = {
+      getEmailDetail: vi.fn().mockResolvedValue(originalWithReplyTo),
+    };
+
+    const result = await replyEmail(
+      {
+        originalUid: 101,
+        text: "收到，周五前完成。",
+        includeQuote: true,
+      },
+      mockAccount,
+      mockImapService as any,
+      mockSmtpService as any
+    );
+
+    expect(result.to).toBe("support@external.com");
+    expect(result.subject).toBe("回复：Q4 财报预算审核计划");
+    expect(sentOptions.text).toContain("收到，周五前完成。");
+    expect(sentOptions.text).toContain("--- 原始邮件 ---");
+    // 纯文本引用不得裸露 Markdown 的 ### 或 ** 符号
+    expect(sentOptions.text).toContain("> 原邮件核心要求：请在周五前签字。");
+    expect(sentOptions.text).not.toContain("###");
+    expect(sentOptions.text).not.toContain("**");
+    // 即使只传 text，原信含 html 时也自动生成富文本引用且转义 original.from
+    expect(sentOptions.html).toContain("&lt;noreply@external.com&gt;");
+    expect(sentOptions.html).not.toContain("<noreply@external.com>");
+    expect(sentOptions.html).toContain("<h3>预算审核</h3>");
+  });
 });

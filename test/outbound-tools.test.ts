@@ -90,6 +90,8 @@ describe("Outbound & Collaboration MCP Tools", () => {
       expect.objectContaining({ originalUid: 888, text: "已收到并处理。" }),
       expect.anything(),
       expect.anything(),
+      expect.anything(),
+      expect.any(Boolean),
       expect.anything()
     );
   });

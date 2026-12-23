@@ -1,7 +1,7 @@
 # MCP Server Email
 
 <p align="center">
-  <strong>生产级 Email Model Context Protocol (MCP) 服务端（支持多账户并发、会话回复保持、IMAP 复合检索、附件沙箱与防灾软删除，提供 Stdio/SSE 双模通信）</strong>
+  <strong>生产级 Email Model Context Protocol (MCP) 服务端 v2.0（17 大核心工具矩阵、Streamable HTTP / 独立会话 SSE / Stdio 多模传输、执行策略护栏、三维附件沙箱与单账户 IMAP 会话复用）</strong>
 </p>
 
 <p align="center">
@@ -26,34 +26,33 @@
 
 ## 📖 项目简介
 
-`mcp-server-email` 是专为大语言模型（LLM）与 AI 智能体（Agent）打造的生产级邮件能力底座。通过遵循标准化 [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) 协议，为支持 MCP 的各类客户端宿主环境提供完整的电子邮件外发、会话回复、草稿审查、多维检索、正文提纯、附件沙箱落盘与状态管理能力。
+`mcp-server-email` 是专为大语言模型（LLM）与 AI 智能体（Agent）打造的生产级邮件能力底座。遵循标准 [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) 规范，提供完整的电子邮件外发、会话回复、邮件转发、草稿人机审阅闭环、跨目录线程重构、多维检索、正文提纯、三维附件沙箱落盘与状态流转能力。
 
 ---
 
 ## ✨ 核心特性
 
-- 🎯 **13 大核心工具矩阵**：全功能覆盖外发、会话回复、草稿箱人机协同、多维分页检索、状态看板、正文提纯、附件沙箱、状态标记与防灾软删除；
-- ✉️ **纯发信模式原生支持**：若仅需外发邮件，仅需配置 5 个 SMTP 环境变量，零 IMAP 负担，无需开启收信权限，安全轻量；
-- 👥 **多邮箱灵活扩展**：天然适配客户端原生多实例声明（如 `email-personal`、`email-work`），亦支持单实例内通过 `MCP_ACCOUNTS`（JSON）聚合路由；
-- 🧵 **RFC 会话线程（Threading）保持**：专属 `reply_email` 工具自动读取原信 Message-ID，注入 `In-Reply-To` 与 `References` 邮件头，在各类邮件客户端中维持原生树状会话折叠；
-- 🛡️ **三位一体安全与防灾隔离**：
-  - **凭据零泄露**：密码完全封存于环境层，Tool 入参及返回值绝不暴露敏感密钥；
-  - **附件沙箱隔离**：物理落盘强制限制在受管安全目录，严格防御 `../` 路径穿越攻击；
-  - **防灾软删除**：彻底禁用底层硬删除（EXPUNGE），删除意图统一路由至回收站（Trash）；
-- ⚡ **Token 经济性与上下文防御**：HTML 正文自动提纯为 Markdown 并执行 30KB 安全截断；检索列表自带 150 字符 Preview 纯文本摘要；邮件详情仅返回附件元数据清单，严禁大体积 Base64 塞爆上下文；
-- 🔄 **Stdio / SSE 双模通信**：默认采用 `Stdio` 适配本地客户端进程直接拉起；支持 `--transport sse --port 3000` 切换为流式 HTTP 服务，便于 Docker 容器云或集中部署；
+- 🎯 **17 大核心工具矩阵 + MCP Tool Annotations**：覆盖账户体检、外发、会话回复、邮件转发、草稿创建/更新/发送闭环、跨目录会话线程重构、多维检索、状态看板、正文提纯、附件沙箱与状态流转；全部工具内置 `readOnlyHint` / `destructiveHint` / `openWorldHint` 语义标注，协助 MCP 客户端精准执行人机确认；
+- 🛡️ **纵深安全加固体系**：
+  - **执行策略 (`Execution Policy`)**：支持全局与单账户粒度的 `full` / `read_only` / `draft_only` 策略，禁用工具自动从 `tools/list` 隐藏并叠加执行层二次硬拦截；
+  - **收件人护栏 (`Recipient Guard`)**：支持域名白名单、单封收件人总数上限、外发附件总大小上限与 SMTP Header `\r`/`\n` 防注入；
+  - **严格附件看门狗 (`Attachment Guard`)**：强制 `realpath` 解析彻底防御符号链接逃逸，默认仅放行受管沙箱与显式授权目录（`MCP_ALLOWED_ATTACHMENT_DIRS`），自动封禁 `MCP_ACCOUNTS_FILE` 与敏感凭据文件；
+  - **三维附件沙箱 (`Attachment Sandbox`)**：按 `accountId/mailbox/uid` 三维分层隔离杜绝覆盖，叠加单文件上限、Windows 保留名防护与 TTL 惰性自动清理；
+  - **全域凭据脱敏与防灾软删除**：错误与结构化 stderr 日志自动屏蔽所有密钥与 Token；全仓彻底禁用 `EXPUNGE` 物理硬删除，删除与草稿替换统一软移至 `Trash`；
+- ⚡ **Token 经济性与高性能引擎**：
+  - `get_email_detail` 默认仅返回 30KB UTF-8 安全截断的提纯 Markdown（原始 `html`/`text` 仅在显式开启 `includeRaw: true` 时返回且受 100KB 上限约束）；
+  - 检索列表严格贯彻 **UID-First**（不暴露瞬态 `seq`），精准解析 MIME 树判断真实附件，原生解码 Base64/QP/中文字符集生成 150 字符 `Preview Snippet`；
+  - 单账户串行复用的 IMAP 会话引擎（空闲自动回收、5 分钟目录缓存、断线自动重建与 15s/30s 超时控制）；
+- 🔄 **多模安全传输 (`Stdio` / `Streamable HTTP` / 兼容 `SSE`)**：默认本地 `Stdio`；远程 `--transport http` 同端口提供现代 `/mcp`（Streamable HTTP）与修复后的每会话独立 `McpServer` `/sse` + `/messages` 兼容层，默认绑定 `127.0.0.1`、强制支持 Bearer Token 鉴权（非本机无 Token 默认 Fail-Closed 拒启）、CORS 白名单与会话防 DoS 治理；
 - 📦 **免安装秒开 (npx)**：一条命令直接通过 `npx -y @atengk/mcp-server-email` 极速加载。
 
 ---
 
 ## 🛠️ 通用 MCP 客户端配置
 
-本项目完全符合标准化 [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) 规范。所有支持 MCP 的客户端（包括 Claude Desktop、Cursor、Cline、Windsurf、Cherry Studio 等）均采用标准 JSON 语法在客户端配置文件中的 `mcpServers` 节点声明。
+支持 Claude Desktop、Cursor、Cline、Windsurf、Cherry Studio 等所有兼容 MCP 规范的客户端宿主。
 
 ### 场景一：极简仅发送邮件（纯 SMTP，零 IMAP 负担）
-
-> 💡 **如果只想发送邮件？**  
-> 仅需配置 5 个 `MCP_SMTP_*` 环境变量即可！无需配置任何 IMAP 账号与密码，无需开通收信权限，安全且开箱即用。适用于自动化报告、监控告警、周报外发等纯发信场景。
 
 ```json
 {
@@ -74,9 +73,7 @@
 }
 ```
 
-### 场景二：全功能收发一体（SMTP + IMAP）
-
-同时配置发信通道（SMTP）与查收通道（IMAP），解锁全部 13 大工具矩阵（包括全文检索、正文提纯、会话回复、草稿审查、附件沙箱与标记归类）：
+### 场景二：全功能收发一体（SMTP + IMAP + 可选策略护栏）
 
 ```json
 {
@@ -95,162 +92,102 @@
         "MCP_IMAP_PORT": "993",
         "MCP_IMAP_SECURE": "true",
         "MCP_IMAP_USER": "your_email@qq.com",
-        "MCP_IMAP_PASS": "YOUR_AUTHORIZATION_CODE"
+        "MCP_IMAP_PASS": "YOUR_AUTHORIZATION_CODE",
+        "MCP_POLICY_MODE": "full"
       }
     }
   }
 }
 ```
 
-### 场景三：配置多个邮箱实例（推荐：客户端原生多实例）
+### 场景三：多邮箱配置（推荐客户端多实例，或单实例 `MCP_ACCOUNTS_FILE`）
 
-如果您有多个邮箱（例如个人 QQ 邮箱与公司工作邮箱），**最推荐、最直观的做法**是直接在客户端的 `mcpServers` 下声明多个独立服务（如 `email-personal` 与 `email-work`），每个服务各自指定独立的环境变量：
-
-```json
-{
-  "mcpServers": {
-    "email-personal": {
-      "command": "npx",
-      "args": ["-y", "@atengk/mcp-server-email"],
-      "env": {
-        "MCP_SMTP_HOST": "smtp.qq.com",
-        "MCP_SMTP_PORT": "465",
-        "MCP_SMTP_SECURE": "true",
-        "MCP_SMTP_USER": "personal@qq.com",
-        "MCP_SMTP_PASS": "YOUR_QQ_AUTH_CODE",
-        "MCP_SMTP_FROM": "个人助理 <personal@qq.com>"
-      }
-    },
-    "email-work": {
-      "command": "npx",
-      "args": ["-y", "@atengk/mcp-server-email"],
-      "env": {
-        "MCP_SMTP_HOST": "smtp.office365.com",
-        "MCP_SMTP_PORT": "587",
-        "MCP_SMTP_SECURE": "false",
-        "MCP_SMTP_USER": "work@company.com",
-        "MCP_SMTP_PASS": "YOUR_WORK_PASS",
-        "MCP_SMTP_FROM": "工作助理 <work@company.com>",
-        "MCP_IMAP_HOST": "outlook.office365.com",
-        "MCP_IMAP_PORT": "993",
-        "MCP_IMAP_SECURE": "true",
-        "MCP_IMAP_USER": "work@company.com",
-        "MCP_IMAP_PASS": "YOUR_WORK_PASS"
-      }
-    }
-  }
-}
-```
-
-> 💡 **进阶选项：单服务内多账户聚合（可选）**  
-> 若您希望在单一服务端进程内同时纳管多个邮箱画像，并通过 Tool 入参中的 `account` 动态路由，也可以使用环境变量 `MCP_ACCOUNTS`（JSON 字符串）或 `MCP_ACCOUNTS_FILE`（指向本地文件，参考 [`examples/accounts.example.json`](./examples/accounts.example.json)）。普通场景优先推荐上述**客户端原生多实例**方式。
+普通场景推荐在客户端 `mcpServers` 中直接声明多个独立实例（如 `email-personal`、`email-work`）；若需单进程聚合纳管多账户并按账户差异化设置 `policyMode` / `allowedRecipientDomains`，可配置 `MCP_ACCOUNTS` 或 `MCP_ACCOUNTS_FILE`（参考 [`examples/accounts.example.json`](./examples/accounts.example.json)）。
 
 ---
 
-## 🧰 13 大核心 MCP 工具详尽手册
+## 🧰 17 大核心 MCP 工具详尽手册
 
 所有工具均支持可选的 `account?: string` 参数，未传时自动回退至默认账户。
 
-### 1. 账户发现与连通性自检
+### 1. 账户发现与连通性自检（只读）
 
-- **`list_accounts`**：列出当前服务端已注册的所有可用账户画像标识（包含邮箱地址、运行模式 `mode`（full/send_only/receive_only）、收发能力特性 `capabilities` 及服务器脱敏主机，严禁暴露密码）。
-  - *入参*：无
-- **`verify_connection`**：一键对指定账户或默认账户发起真实的协议握手体检（原生支持全功能与纯发信模式），返回各通道连通性报告与就绪状态说明。
-  - *入参*：`account?: string`
+- **`list_accounts`**：列出所有已配置账户的脱敏画像（含 `mode`、生效 `policyMode`、`allowedRecipientDomains`、`saveToSent` 与收发能力，严禁暴露密码）。
+- **`verify_connection`**：对指定或默认账户执行真实 SMTP / IMAP 握手与认证体检。
 
-> 💡 **纯发信模式说明**：若账户仅配置了 SMTP（纯发信模式），外发工具 `send_email` 与自检工具均正常工作；若智能体误调收信相关工具（如 `search_emails`、`reply_email` 等），服务端会自动返回明确的纯发信模式指引，防止大模型产生幻觉。
+### 2. 外发通信与转发（外部投递，标注 `destructiveHint: true`）
 
-### 2. 外发通信与人机协同
+- **`send_email`**：外发全新邮件。强制经受 `Execution Policy`、`Recipient Guard`、邮件头防注入与严格 `Attachment Guard` 校验。
+  - *入参*：`to`, `subject`, `text?`, `html?`, `cc?`, `bcc?`, `attachments?`, `account?`
+- **`reply_email`**：会话回复专属工作流。优先回复 `Reply-To`、自动注入 `In-Reply-To`/`References`、兼容中英文 `Re:`/`回复：` 主题去重，支持 `replyAll` 与可选原邮件引用块（`includeQuote` 默认 `false`）。
+  - *入参*：`originalUid`, `mailbox?`, `text?`, `html?`, `replyAll?`, `includeQuote?`, `attachments?`, `account?`
+- **`forward_email`**：转发指定邮件。默认自动附带原邮件正文引用块与全部原附件（内存流直传，支持 `includeAttachments: false` 关闭或 `attachmentIds` 精选子集），支持额外追加本地附件。
+  - *入参*：`originalUid`, `to`, `mailbox?`, `cc?`, `bcc?`, `text?`, `html?`, `includeAttachments?`, `attachmentIds?`, `attachments?`, `account?`
+- **`send_draft`**：发送草稿箱中审阅完毕的草稿（复用全套外发安全护栏），投递成功后自动将原草稿软移至 `Trash`（零 `EXPUNGE`）。
+  - *入参*：`uid`, `mailbox?` (默认 `drafts`), `account?`
 
-- **`send_email`**：外发全新邮件。支持纯文本、HTML 富文本、抄送、密送与本地文件附件。
-  - *入参*：
-    - `to`: 收件人地址（单字符串或字符串数组）
-    - `subject`: 邮件主题
-    - `text?`: 纯文本正文
-    - `html?`: HTML 格式正文
-    - `cc?`: 抄送地址列表
-    - `bcc?`: 密送地址列表
-    - `attachments?`: 附件列表（包含 `filename`, `path`, `content`, `contentType`）
-    - `account?`: 邮箱账户标识
-- **`reply_email`**：会话回复专属工作流。根据被回复邮件原信自动注入 `In-Reply-To` 与 `References` 头，自动添加 `Re:` 前缀。
-  - *入参*：
-    - `originalUid`: 原邮件 UID
-    - `text?` / `html?`: 回复正文
-    - `replyAll?`: 是否全员回复（默认 false，为 true 时自动保留原抄送人并排除自身）
-    - `mailbox?`: 原邮件所在文件夹（默认 INBOX）
-    - `account?`: 邮箱账户标识
-- **`create_draft`**：将邮件载荷构造成标准 RFC 822 MIME 数据并存入草稿箱，等待用户在客户端中复核与审批后手动发出。
-  - *入参*：`to?`, `subject?`, `text?`, `html?`, `cc?`, `bcc?`, `attachments?`, `account?`
+### 3. 草稿箱人机协同闭环（可逆写入）
 
-### 3. 多维检索与正文提纯
+- **`create_draft`**：将拟定邮件存入草稿箱并稳定返回新草稿 `uid`；支持传入 `replyToUid`（及 `replyAll`）自动构造带 RFC 线程头的回复草稿（`Reply Draft`）。
+  - *入参*：`to?`, `subject?`, `text?`, `html?`, `cc?`, `bcc?`, `attachments?`, `replyToUid?`, `mailbox?`, `replyAll?`, `account?`
+- **`update_draft`**：按需增量修改已有草稿（自动保留未改字段与原线程头），底层写入新版草稿并将旧草稿软移至 `Trash`，返回新版草稿 `uid`。
+  - *入参*：`uid`, `mailbox?` (默认 `drafts`), `to?`, `cc?`, `bcc?`, `subject?`, `text?`, `html?`, `attachments?`, `account?`
 
-- **`search_emails`**：在指定邮箱中进行多维组合检索。包含发件人、收件人、主题、未读、星标、附件与日期范围筛选，并自带 **150 字符 Preview 纯文本摘要**与分页元数据。
-  - *入参*：`query?`, `from?`, `to?`, `subject?`, `unseenOnly?`, `flaggedOnly?`, `hasAttachment?`, `since?`, `before?`, `page?` (默认 1), `limit?` (默认 10), `mailbox?` (默认 INBOX), `account?`
-- **`get_email_detail`**：获取邮件完整详情。自动将 HTML 清洗转换为结构清晰的轻量 Markdown，执行 **30KB 阈值截断保护**并返回脱敏附件元数据列表（严禁 Base64 泄露）。
-  - *入参*：`uid`: 邮件 UID, `mailbox?` (默认 INBOX), `account?`
-- **`download_attachment`**：将指定附件安全提取并落盘至受管本地沙箱，返回物理绝对路径与 `file:///` 直达 URI。
-  - *入参*：`uid`: 邮件 UID, `attachmentId`: 附件标识序号（如 '0'）或附件原名, `mailbox?` (默认 INBOX), `account?`
+### 4. 多维检索、正文提纯与会话线程重构（只读）
 
-### 4. 状态看板与归类流转
+- **`search_emails`**：多维复合分页检索（支持 `query` 全文三路 `OR` 匹配发件人/主题/正文、`from`/`to`/`subject`/`unseenOnly`/`flaggedOnly`/`hasAttachment`/`probeLimit`/`since`/`before`），返回 UID-First 摘要与 150 字符解码预览；启用 `hasAttachment` 时诚实披露 `probeTruncated` 与 `scannedCount`。
+- **`get_email_detail`**：获取邮件提纯 Markdown 正文（30KB UTF-8 安全截断）与脱敏附件元数据清单；默认不返回冗余原始 `html`/`text`，如需原文可显式传入 `includeRaw: true`（单字段受 100KB 上限保护）。
+- **`get_thread`**：根据锚点邮件 UID 跨当前文件夹与 `Sent` 目录重构完整会话线程（RFC 线程头关联，缺头降级归一化主题匹配），按时间正序返回并受默认 `20` 封与 `60KB` 总正文预算保护（超限优先保留最新往来并附省略索引）。
+- **`get_mailbox_status`**：极速管道化获取指定或全部文件夹的总数、未读数与最近邮件数，支持 `inbox`/`drafts`/`trash`/`sent`/`archive`/`junk` 别名。
+- **`list_mailboxes`**：列出当前账户所有可用的物理邮箱文件夹路径。
 
-- **`get_mailbox_status`**：毫秒级极速获取指定或全部文件夹的状态看板（总邮件数、未读数、最近邮件数）。
-  - *入参*：`mailbox?` (指定单个文件夹或缺省统计全部), `account?`
-- **`list_mailboxes`**：列出当前连接邮箱服务商所有可用的物理文件夹清单。
-  - *入参*：`account?`
-- **`mark_email_read`**：修改邮件的已读/未读状态标记（`\Seen`），支持单封与批量原子变更。
-  - *入参*：`uids`: 单个 UID 或 UID 数组, `read?` (默认 true), `mailbox?` (默认 INBOX), `account?`
-- **`flag_email`**：设置或取消重要星标标记（`\Flagged`），用于高优先级事项置顶关注。
-  - *入参*：`uids`: 单个 UID 或 UID 数组, `flagged?` (默认 true), `mailbox?` (默认 INBOX), `account?`
-- **`move_email`**：将邮件跨文件夹移动或归档。**彻底杜绝物理硬删除（EXPUNGE）**，软删除请指定 `targetMailbox: "trash"`。
-  - *入参*：`uids`: 单个 UID 或 UID 数组, `targetMailbox`: 目标文件夹或别名, `sourceMailbox?` (默认 INBOX), `account?`
+### 5. 三维附件沙箱与状态流转
+
+- **`download_attachment`**：将附件提取至三维隔离沙箱（`sandboxDir/<accountId>/<mailboxSlug>/<uid>/<safeFileName>`），校验单文件上限与 Windows 保留名并触发惰性 TTL 清理，返回物理路径与 `file:///` URI。
+- **`mark_email_read`**：单封或批量设置已读/未读标记（`\Seen`）。
+- **`flag_email`**：单封或批量设置/取消重要星标标记（`\Flagged`）。
+- **`move_email`**：跨文件夹迁移或归档（如 `archive`、`junk`）；彻底禁用 `EXPUNGE`，软删除请指定 `targetMailbox: "trash"`。
 
 ---
 
 ## ⚙️ 环境变量全景表
 
-| 环境变量名 | 类型 | 说明 | 示例 |
-| :--- | :--- | :--- | :--- |
-| `MCP_ACCOUNTS` | JSON 字符串 | 多账户配置对象（包含多个画像的 SMTP 与 IMAP 凭据） | 见多账户配置示例 |
-| `MCP_ACCOUNTS_FILE` | 字符串 | 外部多账户 JSON 配置文件绝对路径 | `/etc/mcp-email/accounts.json` |
-| `MCP_DEFAULT_ACCOUNT` | 字符串 | 多账户模式下的缺省路由账户名称 | `work` |
-| `MCP_ATTACHMENT_DIR` | 字符串 | 附件下载的本地受管沙箱根目录 | `/data/mcp-attachments`（默认系统隔离临时目录） |
-| `MCP_SMTP_HOST` | 字符串 | 单账户模式：SMTP 发信服务器主机 | `smtp.qq.com` |
-| `MCP_SMTP_PORT` | 数字 | 单账户模式：SMTP 发信端口 | `465` 或 `587` |
-| `MCP_SMTP_SECURE` | 布尔 | 单账户模式：是否启用 TLS/SSL 加密 | `true`（默认 true） |
-| `MCP_SMTP_USER` | 字符串 | 单账户模式：SMTP 登录用户名 / 邮箱地址 | `user@example.com` |
-| `MCP_SMTP_PASS` | 字符串 | 单账户模式：SMTP 授权码或密码 | `YOUR_AUTH_CODE` |
-| `MCP_SMTP_FROM` | 字符串 | 单账户模式：发件人展示格式 | `AI 助理 <user@example.com>` |
-| `MCP_IMAP_HOST` | 字符串 | 单账户模式：IMAP 收信服务器主机 | `imap.qq.com` |
-| `MCP_IMAP_PORT` | 数字 | 单账户模式：IMAP 收信端口 | `993` |
-| `MCP_IMAP_SECURE` | 布尔 | 单账户模式：是否启用 TLS/SSL 加密 | `true`（默认 true） |
-| `MCP_IMAP_USER` | 字符串 | 单账户模式：IMAP 登录用户名 / 邮箱地址 | `user@example.com` |
-| `MCP_IMAP_PASS` | 字符串 | 单账户模式：IMAP 授权码或密码 | `YOUR_AUTH_CODE` |
-| `MCP_TRANSPORT` | 枚举 | 通信传输模式 (`stdio` 或 `sse`) | `stdio`（默认 stdio） |
-| `MCP_PORT` | 数字 | SSE 模式下的 HTTP 监听端口 | `3000` |
+| 环境变量名 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `MCP_SMTP_HOST` / `PORT` / `SECURE` / `USER` / `PASS` / `FROM` | `465` / `true` | 单账户模式 SMTP 外发参数 |
+| `MCP_IMAP_HOST` / `PORT` / `SECURE` / `USER` / `PASS` | `993` / `true` | 单账户模式 IMAP 收信参数 |
+| `MCP_ACCOUNTS` / `MCP_ACCOUNTS_FILE` / `MCP_DEFAULT_ACCOUNT` | — | 多账户 JSON 字符串/文件路径及默认账户 ID |
+| `MCP_POLICY_MODE` | `full` | 全局执行策略：`full` \| `read_only` \| `draft_only` |
+| `MCP_ALLOWED_RECIPIENT_DOMAINS` | 空（不限） | 收件人域名白名单（逗号分隔，`.example.com` 含子域名） |
+| `MCP_ALLOWED_ATTACHMENT_DIRS` | 空（仅沙箱） | 显式授权可作为外发附件读取的本地目录白名单 |
+| `MCP_ATTACHMENT_DIR` | 系统临时沙箱 | 下载附件三维隔离沙箱根目录 |
+| `MCP_MAX_ATTACHMENT_MB` | `25` | 单下载附件最大体积（MB） |
+| `MCP_MAX_OUTBOUND_ATTACHMENTS_MB` | `20` | 单封外发附件总大小上限（MB） |
+| `MCP_MAX_RECIPIENTS` | `50` | 单封外发收件人总数上限（to+cc+bcc） |
+| `MCP_ATTACHMENT_TTL_HOURS` | `24` | 沙箱文件过期自动清理时长（小时，0 为关闭） |
+| `MCP_SAVE_TO_SENT` | `false` | 发信后是否自动 `IMAP APPEND` 至 `Sent`（QQ/Gmail 勿开） |
+| `MCP_ALLOW_INSECURE_TLS` | `false` | 是否允许自签名 TLS 证书（仅限受信任企业内网） |
+| `MCP_LOG_LEVEL` | `info` | 结构化 stderr 日志级别：`debug` \| `info` \| `warn` \| `error` \| `silent` |
+| `MCP_TRANSPORT` | `stdio` | 传输模式：`stdio` \| `http`（同端口挂 `/mcp` + `/sse`）\| `sse` |
+| `MCP_HOST` / `MCP_PORT` | `127.0.0.1` / `3000` | 远程模式监听主机与端口 |
+| `MCP_AUTH_TOKEN` | — | 远程 HTTP/SSE Bearer 鉴权令牌 |
+| `MCP_ALLOW_INSECURE_NO_AUTH` | `false` | 非回环地址无鉴权启动确认开关（默认 Fail-Closed 拒启） |
+| `MCP_CORS_ORIGINS` | 空 | 允许跨域的 Origin 白名单（逗号分隔，默认不发 `*`） |
 
 ---
 
-## 📮 常见邮箱服务商配置指引
+## 🐳 Docker 容器运行（Streamable HTTP + 兼容 SSE）
 
-> ⚠️ **避坑指南**：现代主流邮箱服务商出于安全考虑，均**不支持**直接使用邮箱日常登录密码，必须在邮箱网页端设置中开启 POP3/IMAP/SMTP 服务并生成专属的 **授权码 / 应用密码 (App Password)**。
-
-| 邮箱服务商 | SMTP 服务器 & 端口 | IMAP 服务器 & 端口 | 密码填写要求与开启路径 |
-| :--- | :--- | :--- | :--- |
-| **QQ 邮箱** | `smtp.qq.com:465` (SSL) | `imap.qq.com:993` (SSL) | 在「网页设置 -> 账户 -> POP3/IMAP 服务」生成 16 位专属授权码 |
-| **163 网易邮箱** | `smtp.163.com:465` (SSL) | `imap.163.com:993` (SSL) | 在「网页设置 -> POP3/SMTP/IMAP」开启并获取客户端授权密码 |
-| **Gmail** | `smtp.gmail.com:465` (SSL) | `imap.gmail.com:993` (SSL) | 开启 Google 账号两步验证后，在「安全性 -> 应用专用密码」生成 |
-| **Outlook / Office 365** | `smtp.office365.com:587` | `outlook.office365.com:993` | 需管理员开启相应 IMAP/SMTP 访问权限或配置应用密码 |
-
----
-
-## 🐳 Docker 容器运行 (SSE 模式)
+> ⚠️ **v2.0 安全约束**：容器内监听 `0.0.0.0` 时，必须同时配置 `MCP_AUTH_TOKEN` 进行 Bearer 鉴权（否则服务默认 Fail-Closed 拒绝启动）。
 
 ```bash
 docker run -d \
   --name mcp-server-email \
   -p 3000:3000 \
-  -e MCP_TRANSPORT=sse \
+  -e MCP_TRANSPORT=http \
+  -e MCP_HOST=0.0.0.0 \
   -e MCP_PORT=3000 \
+  -e MCP_AUTH_TOKEN=YOUR_STRONG_RANDOM_BEARER_TOKEN \
   -e MCP_SMTP_HOST=smtp.example.com \
   -e MCP_SMTP_PORT=465 \
   -e MCP_SMTP_USER=user@example.com \
@@ -262,32 +199,48 @@ docker run -d \
   ghcr.io/atengk/mcp-server-email:latest
 ```
 
+启动后同端口同时暴露：
+- `POST/GET/DELETE /mcp`：标准 MCP **Streamable HTTP** 端点（推荐）
+- `GET /sse` & `POST /messages?sessionId=...`：独立会话隔离的旧版 **SSE** 兼容端点
+- `GET /health`：免鉴权最小健康检查探针（仅返回 `{"status":"ok"}`）
+
+---
+
+## 🔄 从 v1.x 升级至 v2.0.0 迁移指南
+
+`v2.0.0` 包含四项有意识的安全与契约收紧：
+
+1. **外发本地附件不再隐式放行 `process.cwd()`**：若需外发沙箱外的本地文件，请配置 `MCP_ALLOWED_ATTACHMENT_DIRS=/your/allowed/dir`；
+2. **远程 HTTP/SSE 默认绑定 `127.0.0.1` 且非本机无 Token 拒启**：Docker 或远程主机部署请添加 `MCP_HOST=0.0.0.0` 与 `MCP_AUTH_TOKEN=<strong-token>`（如需内网裸奔须显式设置 `MCP_ALLOW_INSECURE_NO_AUTH=true`）；
+3. **响应契约收敛**：`get_email_detail` 默认仅返回 30KB 提纯 `bodyMarkdown`（不再附带未截断 `html`/`text`，按需可传 `includeRaw: true`）；`search_emails` 的返回条目移除了瞬态 `seq` 字段，全面贯彻 UID-First；
+4. **下载附件沙箱升级为三维目录**：路径由 `sandbox/<uid>/<file>` 变为 `sandbox/<accountId>/<mailboxSlug>/<uid>/<file>`，请始终使用工具返回的 `filePath`/`fileUrl`。
+
+---
+
+## 📮 常见邮箱服务商配置指引
+
+> ⚠️ 主流邮箱均需在网页设置中开启 IMAP/SMTP 并使用**专属授权码 / 应用专用密码**，而非日常网页登录密码。
+
+| 邮箱服务商 | SMTP 服务器 & 端口 | IMAP 服务器 & 端口 | 开启路径 |
+| :--- | :--- | :--- | :--- |
+| **QQ 邮箱** | `smtp.qq.com:465` (SSL) | `imap.qq.com:993` (SSL) | 网页设置 -> 账户 -> POP3/IMAP 服务生成 16 位授权码 |
+| **163 网易邮箱** | `smtp.163.com:465` (SSL) | `imap.163.com:993` (SSL) | 网页设置 -> POP3/SMTP/IMAP 获取客户端授权密码 |
+| **Gmail** | `smtp.gmail.com:465` (SSL) | `imap.gmail.com:993` (SSL) | 开启两步验证 -> 安全性 -> 应用专用密码 |
+| **Outlook / Office 365** | `smtp.office365.com:587` | `outlook.office365.com:993` | 管理员开启 IMAP/SMTP 权限或应用密码 |
+
 ---
 
 ## 💻 本地研发与质量保障
 
 ```bash
-# 安装依赖
 pnpm install
-
-# 运行全量测试套件
-pnpm test
-
-# 执行 TypeScript 类型检查
 pnpm typecheck
-
-# 编译打包单文件 ESM 产物
+pnpm test
 pnpm build
 ```
 
 ---
 
-## 🤝 参与贡献
+## 🤝 参与贡献 & 📄 开源许可证
 
-欢迎任何形式的贡献与建议！请在提交代码前仔细阅读我们的 [贡献指南 (CONTRIBUTING.md)](./CONTRIBUTING.md)。
-
----
-
-## 📄 开源许可证
-
-本项目基于 [Apache License 2.0](./LICENSE) 协议开源。
+欢迎贡献，请先阅读 [贡献指南](./CONTRIBUTING.md)。本项目基于 [Apache License 2.0](./LICENSE) 协议开源。

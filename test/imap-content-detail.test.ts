@@ -1,5 +1,5 @@
 /**
- * ImapService 邮件正文提纯与附件下载方法底层测试
+ * ImapService 邮件正文提纯（默认隐藏原始 html/text）、includeRaw 与三维沙箱附件下载测试
  *
  * @author Ateng
  * @since 2026-10-08
@@ -20,9 +20,10 @@ describe("ImapService Email Detail & Download Attachment", () => {
     pass: "secret",
   };
 
-  it("getEmailDetail 应自动解析文件夹别名、提纯正文并返回无 Base64 的附件元数据", async () => {
+  it("getEmailDetail 默认应仅返回提纯 Markdown（隐藏未截断原始 html/text），并支持 includeRaw 按需返回", async () => {
     const rawEml = [
       'From: "Sender Name" <sender@example.com>',
+      "Reply-To: support@example.com",
       "To: test@example.com",
       "Subject: =?UTF-8?B?5byA5Y+R5LiO5rWL6K+V?= (开发与测试)",
       'Content-Type: multipart/mixed; boundary="boundary-123"',
@@ -33,7 +34,7 @@ describe("ImapService Email Detail & Download Attachment", () => {
       "<h2>重要提醒</h2><p>点击<a href='https://example.com'>链接</a>查看文档。</p>",
       "--boundary-123",
       'Content-Type: application/pdf; name="report.pdf"',
-      "Content-Disposition: attachment; filename=\"report.pdf\"",
+      'Content-Disposition: attachment; filename="report.pdf"',
       "Content-Transfer-Encoding: base64",
       "",
       Buffer.from("Mock PDF Attachment Data").toString("base64"),
@@ -51,20 +52,23 @@ describe("ImapService Email Detail & Download Attachment", () => {
       }),
     };
 
-    const service = new ImapService(mockConfig);
+    const service = new ImapService(mockConfig, { accountId: "work" });
     (service as any).createClient = () => mockClient;
 
+    // 1. 默认模式：落实 ADR-0004，严禁返回冗余原始 html/text
     const detail = await service.getEmailDetail(123, "inbox");
 
-    expect(mockClient.connect).toHaveBeenCalled();
+    expect(mockClient.connect).toHaveBeenCalledTimes(1);
     expect(mockClient.getMailboxLock).toHaveBeenCalledWith("INBOX");
     expect(detail.uid).toBe(123);
+    expect(detail.replyToAddress).toBe("support@example.com");
     expect(detail.subject).toContain("开发与测试");
     expect(detail.bodyMarkdown).toContain("## 重要提醒");
     expect(detail.bodyMarkdown).toContain("[链接](https://example.com)");
     expect(detail.truncated).toBe(false);
+    expect(detail.html).toBeUndefined();
+    expect(detail.text).toBeUndefined();
 
-    // 检查附件元数据脱敏
     expect(detail.attachments).toHaveLength(1);
     expect(detail.attachments[0]).toEqual({
       id: "0",
@@ -72,14 +76,21 @@ describe("ImapService Email Detail & Download Attachment", () => {
       contentType: "application/pdf",
       size: Buffer.from("Mock PDF Attachment Data").length,
     });
-    // 确保没有 Base64 泄露进 attachments
     expect((detail.attachments[0] as any).content).toBeUndefined();
     expect((detail.attachments[0] as any).base64).toBeUndefined();
     expect(mockLock.release).toHaveBeenCalled();
-    expect(mockClient.logout).toHaveBeenCalled();
+
+    // 2. 显式开启 includeRaw: true 时返回受 100KB 上限保护的原文，且复用同一 IMAP 连接
+    const rawDetail = await service.getEmailDetail(123, "inbox", { includeRaw: true });
+    expect(mockClient.connect).toHaveBeenCalledTimes(1); // 确认复用了连接
+    expect(rawDetail.html).toContain("<h2>重要提醒</h2>");
+    expect(rawDetail.rawTruncated).toBe(false);
+
+    await service.close();
+    expect(mockClient.logout).toHaveBeenCalledTimes(1);
   });
 
-  it("downloadAttachment 应按索引或文件名提取附件并保存至沙箱", async () => {
+  it("downloadAttachment 应按索引或文件名提取附件并保存至三维隔离沙箱 (account/mailbox/uid)", async () => {
     const sandboxDir = path.join(os.tmpdir(), `sandbox-test-${Date.now()}`);
     process.env.MCP_ATTACHMENT_DIR = sandboxDir;
 
@@ -97,7 +108,7 @@ describe("ImapService Email Detail & Download Attachment", () => {
         "Please find attachment.",
         "--b1",
         'Content-Type: text/plain; name="readme.txt"',
-        "Content-Disposition: attachment; filename=\"readme.txt\"",
+        'Content-Disposition: attachment; filename="readme.txt"',
         "",
         pdfContent,
         "--b1--",
@@ -114,28 +125,28 @@ describe("ImapService Email Detail & Download Attachment", () => {
         }),
       };
 
-      const service = new ImapService(mockConfig);
+      const service = new ImapService(mockConfig, { accountId: "work" });
       (service as any).createClient = () => mockClient;
 
-      // 1. 通过附件文件名下载
       const res = await service.downloadAttachment(50, "readme.txt", "INBOX");
+      const realSandboxRoot = await fs.realpath(sandboxDir);
       expect(res.attachmentId).toBe("0");
       expect(res.filename).toBe("readme.txt");
       expect(res.size).toBe(Buffer.byteLength(pdfContent));
-      expect(res.filePath).toBe(path.join(sandboxDir, "50", "readme.txt"));
+      expect(res.filePath).toBe(path.join(realSandboxRoot, "work", "INBOX", "50", "readme.txt"));
       expect(res.fileUrl.startsWith("file:///")).toBe(true);
 
       const savedData = await fs.readFile(res.filePath, "utf-8");
       expect(savedData).toBe(pdfContent);
 
-      // 2. 通过索引下载
       const res2 = await service.downloadAttachment(50, "0", "INBOX");
       expect(res2.filename).toBe("readme.txt");
 
-      // 3. 查找不存在的附件应抛错
       await expect(service.downloadAttachment(50, "nonexistent.exe", "INBOX")).rejects.toThrow(
         '未在邮件 (UID: 50) 中找到标识为 "nonexistent.exe" 的附件'
       );
+
+      await service.close();
     } finally {
       delete process.env.MCP_ATTACHMENT_DIR;
       await fs.rm(sandboxDir, { recursive: true, force: true }).catch(() => {});
