@@ -98,6 +98,7 @@ jobs:
     name: 构建并推送 Docker 镜像
     needs: github-release
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: write
