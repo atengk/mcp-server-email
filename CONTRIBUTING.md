@@ -90,5 +90,5 @@ git push origin main --tags
 - 构建跨平台 Docker 镜像并推送至 GitHub Packages (`ghcr.io/atengk/mcp-server-email`)。
 
 ### 凭据 (Secrets) 配置要求
-- **npm**: 在仓库 Settings -> Secrets 中配置 `NPM_TOKEN`（或配置 npm Trusted Publishing）；
+- **npm**: 已切换至 [npm Trusted Publishing (OIDC)](https://docs.npmjs.com/trusted-publishers) 无密钥发布（`release.yml` 不再需要 `NPM_TOKEN` Secret）；
 - **Docker (GHCR)**: 系统默认使用内置的 `GITHUB_TOKEN`，免额外配置。

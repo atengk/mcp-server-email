@@ -78,11 +78,10 @@ jobs:
         with:
           version: 10
 
-      - name: 设置 Node.js 22 并配置 npm registry
+      - name: 设置 Node.js 24
         uses: actions/setup-node@v4
         with:
-          node-version: 22
-          registry-url: 'https://registry.npmjs.org'
+          node-version: 24
           cache: 'pnpm'
 
       - name: 安装依赖并打包
@@ -90,10 +89,10 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build
 
-      - name: 发布至 npm
-        run: pnpm publish --access public --no-git-checks
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: 发布至 npm (OIDC Trusted Publishing)
+        run: |
+          echo "node=$(node -v) npm=$(npm -v) pnpm=$(pnpm -v)"
+          pnpm publish --access public --no-git-checks
 
   publish-docker:
     name: 构建并推送 Docker 镜像
